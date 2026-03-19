@@ -1,10 +1,15 @@
 #!/bin/sh
+set -e
 
 echo "Waiting for database..."
-sleep 5
+until pg_isready -h auth-db -p 5432; do
+  echo "DB not ready..."
+  sleep 2
+done
 
 echo "Running migrations..."
 alembic upgrade head
 
-echo "Starting API..."
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
+echo "Starting API"
+
+exec python -m app.run

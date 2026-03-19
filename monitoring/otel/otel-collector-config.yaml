@@ -1,0 +1,88 @@
+receivers:
+
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+
+  filelog/docker:
+    include:
+      - /var/lib/docker/containers/*/*-json.log
+    start_at: beginning
+    poll_interval: 1s
+
+    operators:
+
+      # 1️⃣ Parse Docker JSON envelope
+      - type: json_parser
+        id: parse-docker
+        timestamp:
+          parse_from: attributes.time
+          layout: '%Y-%m-%dT%H:%M:%S.%fZ'
+
+      # 2️⃣ Move actual log message
+      - type: move
+        from: attributes.log
+        to: body
+
+      # 3️⃣ Remove trailing newline safely
+      - type: regex_parser
+        parse_from: body
+        regex: '^(?P<message>.*?)(?:\n)?$'
+
+      - type: move
+        from: attributes.message
+        to: body
+
+      # 4️⃣ Parse YOUR JSON logs
+      - type: json_parser
+        parse_from: body
+
+      # 5️⃣ Extract container ID
+      - type: regex_parser
+        parse_from: attributes["log.file.path"]
+        regex: '^/var/lib/docker/containers/(?P<container_id>[^/]+)/.*$'
+
+
+processors:
+
+  batch: {}
+
+  resource:
+    attributes:
+      - key: service.name
+        value: docker-logs
+        action: upsert
+
+
+exporters:
+
+  debug: {}
+
+  otlp_http/newrelic:
+    endpoint: ${NEW_RELIC_OTLP_ENDPOINT}
+    headers:
+      api-key: ${NEW_RELIC_LICENSE_KEY}
+
+
+service:
+
+  pipelines:
+
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug, otlp_http/newrelic]
+
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug, otlp_http/newrelic]
+
+    logs:
+      receivers: [filelog/docker]
+      processors: [batch, resource]
+      exporters: [debug, otlp_http/newrelic]

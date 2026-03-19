@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.db.models import Link
 from fastapi import HTTPException, status
+from app.core.redis_client import set_cached_url, delete_cached_url
 
 
 def generate_short_code(length: int = 6):
@@ -37,6 +38,11 @@ def create_link(db: Session, original_url: str, owner_id: int):
             db.add(new_link)
             db.commit()
             db.refresh(new_link)
+            # cache the mapping so redirects are faster
+            try:
+                set_cached_url(new_link.short_code, new_link.original_url)
+            except Exception:
+                pass
             return new_link
 
         except IntegrityError:
@@ -63,5 +69,11 @@ def delete_link(db: Session, link_id: int, owner_id: int):
 
     db.delete(link)
     db.commit()
+
+    # remove from cache if present
+    try:
+        delete_cached_url(link.short_code)
+    except Exception:
+        pass
 
     return True

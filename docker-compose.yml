@@ -12,6 +12,11 @@ services:
       - ./auth-service/.env
     volumes:
     - ./auth-service:/app
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "30"
 
   auth-db:
     image: postgres:15
@@ -63,79 +68,46 @@ services:
         condition: service_started
     volumes:
       - ./url-service:/app
-
-  prometheus:
-    image: prom/prometheus:v2.52.0
-    container_name: shortly-prometheus
+  # Redis used for caching redirects
+  redis:
+    image: redis:7
+    container_name: redis
+    restart: unless-stopped
     volumes:
-      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
-    command:
-      - "--config.file=/etc/prometheus/prometheus.yml"
-    ports:
-      - "127.0.0.1:9091:9090"
+      - redis-data:/data
 
-  grafana:
-    image: grafana/grafana:10.4.1
-    container_name: shortly-grafana
+  # OpenTelemetry collector (receives OTLP from services)
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    env_file:
+      - .env
+    volumes:
+      - ./monitoring/otel/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/lib/docker/containers:/logs:ro
     ports:
-      - "127.0.0.1:3000:3000"
+      - "4317:4317"
+      - "4318:4318"
+
+  # New Relic infrastructure agent (optional)
+  newrelic-infra:
+    image: newrelic/infrastructure:latest
+    container_name: newrelic-infra
     env_file:
       - .env
     environment:
-      - GF_SMTP_ENABLED=true
-      - GF_SMTP_HOST=smtp.gmail.com:587
-      - GF_SMTP_USER=${GRAFANA_SMTP_USER}
-      - GF_SMTP_PASSWORD=${GRAFANA_SMTP_PASSWORD}
-      - GF_SMTP_FROM_ADDRESS=${GRAFANA_SMTP_USER}
-      - GF_SMTP_FROM_NAME=Shortly Monitor
-      - GF_SMTP_STARTTLS_POLICY=MandatoryStartTLS
-      - GF_SERVER_ROOT_URL=http://192.168.0.105/grafana/
-      - GF_SERVER_SERVE_FROM_SUB_PATH=true
-
-    volumes:
-      - grafana_data:/var/lib/grafana
-    depends_on:
-      - prometheus
-
-  node-exporter:
-    image: prom/node-exporter:latest
-    container_name: node-exporter
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:9100:9100"
-    command:
-      - "--path.procfs=/host/proc"
-      - "--path.sysfs=/host/sys"
-      - "--path.rootfs=/rootfs"
-      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($|/)"
+      - NRIA_LICENSE_KEY=${NEW_RELIC_LICENSE_KEY}
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
-      - /:/rootfs:ro
-
-  loki:
-    image: grafana/loki:2.9.8
-    container_name: loki
-    #ports:
-      #- "127.0.0.1:3100:3100"
-    command: -config.file=/etc/loki/loki-config.yml
-    volumes:
-      - ./loki/loki-config.yml:/etc/loki/loki-config.yml
-      - loki-data:/loki
-    restart: unless-stopped
-
-  promtail:
-    image: grafana/promtail:2.9.8
-    container_name: promtail
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
+      - /etc:/host/etc:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
-      - ./promtail/promtail-config.yml:/etc/promtail/config.yml
-    command: -config.file=/etc/promtail/config.yml
     restart: unless-stopped
 
 volumes:
   auth_postgres_data:
   url_postgres_data:
-  grafana_data:
-  loki-data:
+  redis-data:

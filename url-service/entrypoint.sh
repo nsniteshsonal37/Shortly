@@ -7,4 +7,10 @@ echo "Running migrations..."
 alembic upgrade head
 
 echo "Starting API..."
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+exec uvicorn app.main:app \
+  --host 0.0.0.0 \
+  --log-level critical \
+  --port 8000 \
+  --proxy-headers \
+  --forwarded-allow-ips="*"
